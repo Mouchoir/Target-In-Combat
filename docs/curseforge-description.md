@@ -9,7 +9,9 @@ Built for world PvP: an enemy out of combat can mount, drink, stealth or resurre
 - **Red crossed swords**: the unit is in combat.
 - **Nothing**: out of combat. Or pick a **Zzz** or **grey swords** to see it explicitly.
 - Shown on each nameplate, left of the bar (moved past the raid marker) or right of the level badge, and on the ring of the target portrait.
+- Place it where you want: two offsets move the nameplate icon, a slider turns it around the target portrait, and each has its own size.
 - Filters: enemy players (on by default), enemy NPCs, friendly units.
+- The red swords can be switched off, for instance to keep only the Sap icons.
 
 ## For rogues: Sap mode
 
@@ -17,10 +19,13 @@ On hostile units out of combat, the icon becomes the Sap icon:
 
 - **Colored**: Sap lands right now. Humanoid, in range, you are stealthed.
 - **Grey**: sappable, but out of range or you are not stealthed.
-- **Grey with a red X**: cannot be sapped. Not humanoid, shapeshifted (druid forms, Ghost Wolf) or immune (Divine Shield, Ice Block, Blessing of Protection).
+- **Grey with a red X**: cannot be sapped. Not humanoid, shapeshifted into a beast (druid forms, Ghost Wolf) or immune (Divine Shield, Ice Block, Blessing of Protection, Berserker Rage...). The X can be switched off.
+- **With a yellow ?**: in a battleground match, and while you are in combat, the game hides the buffs of other units from addons. TIC still knows the unit is a humanoid out of combat and whether it is in range, but it cannot check immunities, and the ? says so. It can be switched off too.
 - **Sap timer**: once sapped, the icon shows the time left as a clock sweep and in seconds. Read from the real debuff, so it is exact, and it disappears the moment Sap breaks.
 
 Range uses the game's own Sap range check, so range bonuses are included. No guessed distance countdown: the game does not give the exact distance to an enemy, and an approximate number would mislead.
+
+Works in battlegrounds, with the yellow ? above. Works in dungeons too: the game hides the creature type of NPCs from addons there, but TIC still shows the red X exactly, without reading the hidden value.
 
 ## Screenshots
 
@@ -41,13 +46,12 @@ Sap timer, seconds left on your Sap:
 
 Type **/tic** (Options > AddOns):
 
-- Nameplates and target portrait on/off
-- Icon size, and a slider to place it anywhere around the target portrait
-- Corner rounding from square to full circle, separately for the target portrait and the nameplates
+- Target portrait: on/off, icon size, a slider to place the icon anywhere around the portrait, corner rounding from square to full circle
+- Nameplates: on/off, icon size, side, horizontal and vertical offsets, corner rounding
 - "Show when targeting yourself"
-- Unit filters, out-of-combat icon (nothing, Zzz or grey swords)
+- Unit filters, red swords on/off, out-of-combat icon (nothing, Zzz or grey swords)
+- Sap mode on/off, with the red X and the yellow ? each on/off
 - **Simulation**: preview every look on your current target only, the Sap timer included, while you set things up
-- Sap mode on/off
 
 ## Languages
 

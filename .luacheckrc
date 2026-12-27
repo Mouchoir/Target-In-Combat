@@ -6,7 +6,7 @@ unused_args = false       -- WoW callbacks pass self/event args we often ignore
 read_globals = {
     -- Lua helpers the game adds
     "wipe", "print", "issecretvalue", "GetBuildInfo", "C_AddOns", "GetAddOnInfo",
-    "CLOSE", "StaticPopup_Show", "GameTooltip", "GameTooltip_Hide",
+    "CLOSE", "StaticPopup_Show", "GameTooltip", "GameTooltip_Hide", "geterrorhandler",
 
     -- Frames, timers, client
     "CreateFrame", "C_Timer", "GetTime", "GetLocale", "TargetFrame", "C_NamePlate", "STANDARD_TEXT_FONT",
@@ -14,6 +14,9 @@ read_globals = {
     -- Units, spells, auras
     "UnitClass", "UnitExists", "UnitIsDeadOrGhost", "UnitIsUnit", "UnitIsPlayer", "UnitCanAttack",
     "UnitAffectingCombat", "UnitCreatureType", "IsStealthed", "C_Spell", "C_UnitAuras", "C_Secrets",
+
+    -- Dev trace (Trace.lua)
+    "Enum", "C_RestrictedActions", "C_TooltipInfo", "GetInstanceInfo", "date", "C_PvP",
 
     -- Settings panel
     "Settings", "CreateSettingsListSectionHeaderInitializer", "MinimalSliderWithSteppersMixin",

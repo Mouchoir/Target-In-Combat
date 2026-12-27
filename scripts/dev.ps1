@@ -7,6 +7,8 @@ $ErrorActionPreference = 'Stop'
 $addonName = 'TargetInCombat'
 $projectRoot = Resolve-Path (Join-Path $PSScriptRoot '..')
 $source = Join-Path $projectRoot "addon\$addonName"
+# Dev-only files (the trace) live outside the addon folder, so a release never ships them.
+$devSource = Join-Path $projectRoot 'dev'
 
 # Personal machine paths never live in source control. Provide yours via:
 #  - the -WowAddOnsPath parameter (one or more paths),
@@ -68,6 +70,19 @@ foreach ($path in $targets) {
     if ($code -gt 7) {
         throw "robocopy failed with exit code $code (target: $destination)"
     }
+
+    # Mark the copy in the game as a dev build, and load the dev-only files last.
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    $tocPath = Join-Path $destination "$addonName.toc"
+    $toc = [System.IO.File]::ReadAllText($tocPath, $utf8).TrimEnd()
+    $toc = $toc -replace '(?m)^(## Version: \S+?)(-dev)?(\r?)$', '$1-dev$3'
+    if (Test-Path -LiteralPath $devSource) {
+        foreach ($file in Get-ChildItem -LiteralPath $devSource -Filter '*.lua') {
+            Copy-Item -LiteralPath $file.FullName -Destination $destination -Force
+            $toc += "`r`n" + $file.Name
+        }
+    }
+    [System.IO.File]::WriteAllText($tocPath, $toc + "`r`n", $utf8)
 
     Write-Host "DEV deploy complete -> $destination"
     $deployed++

@@ -15,38 +15,47 @@ local STATE = {
 Rules.STATE = STATE
 
 local SAP_SPELL_ID = 6770 -- rank 1; range and usability checks by name follow the best rank known
-local sapIds = { [6770] = true, [2070] = true, [11297] = true }
+local SAP_IDS = { 6770, 2070, 11297 }
+local sapIds = {}
+for _, id in ipairs(SAP_IDS) do sapIds[id] = true end
 local HUMANOID = 7         -- UnitCreatureType id, locale independent
 
--- Auras that make a player unsappable. On Classic content Sap only hits humanoids,
--- and a shapeshifted druid or a Ghost Wolf shaman is a beast.
+-- Buffs that stop Sap on a humanoid, from the game's own spell data (tools/sap_blockers.py).
+-- Sap is a physical ability with the "sapped" mechanic that only targets humanoids, so what
+-- stops it is an immunity to physical spells, to every school or to that mechanic, or a
+-- shapeshift into a beast. Matched by spell id only: a name is shared by spells that do
+-- something else (the Spirit of Redemption talent, quest disguises called Bear Form).
+-- Moonkin Form is not here on purpose: a moonkin stays a humanoid and Sap lands.
 local BLOCKING_AURAS = {
-    768,    -- Cat Form
-    5487,   -- Bear Form
-    9634,   -- Dire Bear Form
-    783,    -- Travel Form
-    1066,   -- Aquatic Form
-    24858,  -- Moonkin Form
-    2645,   -- Ghost Wolf
-    642,    -- Divine Shield
-    1020,   -- Divine Shield (rank 2)
-    498,    -- Divine Protection
-    5573,   -- Divine Protection (rank 2)
-    1022,   -- Blessing of Protection
-    5599,   -- Blessing of Protection (rank 2)
-    10278,  -- Blessing of Protection (rank 3)
-    11958,  -- Ice Block
-    27827,  -- Spirit of Redemption
+    642, 1020, 13874,           -- Divine Shield
+    498, 5573, 13007, 1213300,  -- Divine Protection
+    1022, 5599, 10278, 442948,  -- Blessing of Protection
+    23415,                      -- Improved Blessing of Protection
+    11958, 27619,               -- Ice Block
+    19753,                      -- Divine Intervention
+    18499,                      -- Berserker Rage: immune to Fear, Sap and Incapacitate
+    3169,                       -- Invulnerability (Limited Invulnerability Potion)
+    6724,                       -- Light of Elune
+    17624, 435195, 470108,      -- Petrification (Flask of Petrification)
+    27827,                      -- Spirit of Redemption
+    -- Beast forms. The creature type says so already; this is a second look.
+    768,                        -- Cat Form
+    5487, 9634,                 -- Bear Form, Dire Bear Form
+    783,                        -- Travel Form
+    1066,                       -- Aquatic Form
+    2645,                       -- Ghost Wolf
 }
+Rules.BLOCKING_AURAS = BLOCKING_AURAS -- for the dev trace
 
 local blockingIds = {}
-local blockingNames = {}
+for _, id in ipairs(BLOCKING_AURAS) do blockingIds[id] = true end
 local sapName
 local isRogue
 
 local function IsSecret(value)
     return issecretvalue ~= nil and issecretvalue(value)
 end
+Rules.IsSecret = IsSecret
 
 -- UnitIsUnit on an addon-restricted map can refuse the comparison or answer with a
 -- secret, and always does for compound tokens such as "targettarget". An answer we
@@ -66,17 +75,6 @@ function Rules:Init()
     local _, class = UnitClass("player")
     isRogue = class == "ROGUE"
     sapName = C_Spell.GetSpellName(SAP_SPELL_ID)
-
-    -- Match by id and by localized name: Forever may reuse a name with a new spell id.
-    wipe(blockingIds)
-    wipe(blockingNames)
-    for _, id in ipairs(BLOCKING_AURAS) do
-        blockingIds[id] = true
-        local name = C_Spell.GetSpellName(id)
-        if name then
-            blockingNames[name] = true
-        end
-    end
 end
 
 -- True when the player is a rogue who knows Sap and has the mode on.
@@ -84,29 +82,95 @@ function Rules:SapModeActive()
     return isRogue and ns.db.sapMode and sapName ~= nil and C_Spell.GetSpellInfo(sapName) ~= nil
 end
 
--- Reads aura i, or returns nil, true when the client keeps it secret. While the player
--- is in combat Forever restricts auras, and querying a secret one raises an error
--- instead of returning a secret value, so ask first.
+-- Reads aura i, or returns nil, true when the client keeps it secret. In a battleground
+-- match, and while the player is in combat, Forever restricts auras, and querying a secret
+-- one raises an error instead of returning a secret value, so ask first.
 local function ReadAura(unit, i, filter)
-    if C_Secrets and C_Secrets.ShouldUnitAuraIndexBeSecret
-        and C_Secrets.ShouldUnitAuraIndexBeSecret(unit, i, filter) then
-        return nil, true
+    local ask = C_Secrets and C_Secrets.ShouldUnitAuraIndexBeSecret
+    if ask then
+        local asked, secret = pcall(ask, unit, i, filter)
+        if not asked or IsSecret(secret) or secret then return nil, true end
     end
     local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, unit, i, filter)
     if not ok or IsSecret(aura) then return nil, true end
     return aura, false
 end
 
+-- Whether the client hides the aura of this spell right now. Some spells are never hidden,
+-- even while the aura lists are. Asked once per spell and per frame, whatever the unit.
+local hiddenAt
+local hiddenSpells = {}
+local function SpellAuraHidden(id)
+    local now = GetTime()
+    if hiddenAt ~= now then
+        hiddenAt = now
+        wipe(hiddenSpells)
+    end
+    local hidden = hiddenSpells[id]
+    if hidden == nil then
+        local ask = C_Secrets and C_Secrets.ShouldSpellAuraBeSecret
+        if ask and C_UnitAuras.GetUnitAuraBySpellID then
+            local ok, answer = pcall(ask, id)
+            hidden = not ok or IsSecret(answer) or answer ~= false
+        else
+            hidden = true
+        end
+        hiddenSpells[id] = hidden
+    end
+    return hidden
+end
+
+-- The aura of one spell on the unit, for a spell the client does not hide right now.
+-- Returns the aura or nil, and true when the answer is hidden after all.
+local function ReadSpellAura(unit, id)
+    if SpellAuraHidden(id) then return nil, true end
+    local ok, aura = pcall(C_UnitAuras.GetUnitAuraBySpellID, unit, id)
+    if not ok or IsSecret(aura) then return nil, true end
+    return aura, false
+end
+
+-- Returns true when a blocking buff is on the unit, false when none is, and nil when the
+-- client hides the answer.
 local function HasBlockingAura(unit)
+    local listHidden = false
     for i = 1, 40 do
         local aura, secret = ReadAura(unit, i, "HELPFUL")
-        if secret then return nil end
+        if secret then
+            listHidden = true
+            break
+        end
         if not aura then return false end
-        local id, name = aura.spellId, aura.name
-        if IsSecret(id) or IsSecret(name) then return nil end
-        if blockingIds[id] or blockingNames[name] then return true end
+        local id = aura.spellId
+        if IsSecret(id) then
+            listHidden = true
+            break
+        end
+        if blockingIds[id] then return true end
     end
+    if not listHidden then return false end
+
+    -- The buff list is hidden: ask spell by spell, which still answers for the spells the
+    -- client never hides.
+    local hidden = false
+    for _, id in ipairs(BLOCKING_AURAS) do
+        local aura, secret = ReadSpellAura(unit, id)
+        if secret then
+            hidden = true
+        elseif aura then
+            return true
+        end
+    end
+    if hidden then return nil end
     return false
+end
+Rules.HasBlockingAura = HasBlockingAura -- for the dev trace
+
+local function SapTimes(aura)
+    local expires, duration = aura.expirationTime, aura.duration
+    if IsSecret(expires) or IsSecret(duration) or not duration or duration <= 0 then
+        return nil
+    end
+    return expires, duration
 end
 
 -- Our own Sap on the unit: expiration time and duration from the real debuff,
@@ -114,27 +178,46 @@ end
 local function FindMySap(unit)
     for i = 1, 40 do
         local aura, secret = ReadAura(unit, i, "HARMFUL|PLAYER")
-        if secret or not aura then return nil end
+        if secret then break end
+        if not aura then return nil end
         local id, name = aura.spellId, aura.name
         if not IsSecret(id) and not IsSecret(name) and (sapIds[id] or name == sapName) then
-            local expires, duration = aura.expirationTime, aura.duration
-            if IsSecret(expires) or IsSecret(duration) or not duration or duration <= 0 then
-                return nil
+            return SapTimes(aura)
+        end
+    end
+    -- Hidden list: the Sap debuff may still answer by spell id.
+    for _, id in ipairs(SAP_IDS) do
+        local aura = ReadSpellAura(unit, id)
+        if aura then
+            local source = aura.sourceUnit
+            if not IsSecret(source) and source == "player" then
+                return SapTimes(aura)
             end
-            return expires, duration
         end
     end
     return nil
 end
+Rules.FindMySap = FindMySap -- for the dev trace
 
--- Returns true, false, or nil when the client hides the answer (secret values).
+-- Returns the verdict: true, false, or nil when it cannot be told at all. With a true
+-- verdict come two more values:
+--  the secret creature type id, when the client hides the type (NPCs on an addon-restricted
+--    map such as a dungeon): the display turns it into a picture without ever reading it;
+--  true when the client hides the unit's buffs (battleground match, or the rogue is in
+--    combat), so that an immunity cannot be ruled out.
 local function CanBeSapped(unit)
     local _, typeId = UnitCreatureType(unit)
-    if IsSecret(typeId) or typeId == nil then return nil end
-    if typeId ~= HUMANOID then return false end
+    local secretType = IsSecret(typeId)
+    if secretType then
+        -- type() is allowed on a secret and gives its real type.
+        if type(typeId) ~= "number" then return nil end
+    else
+        if typeId == nil then return nil end
+        if typeId ~= HUMANOID then return false end
+    end
     local blocked = HasBlockingAura(unit)
-    if blocked == nil then return nil end
-    return not blocked
+    if blocked then return false end
+    return true, secretType and typeId or nil, blocked == nil
 end
 
 local function CanSapNow(unit)
@@ -161,6 +244,24 @@ function Rules:Wanted(unit, onNamePlate)
     return db.friendly
 end
 
+-- What a unit out of combat shows when Sap mode has nothing to say.
+local function Peace()
+    return ns.db.outOfCombatIcon > 0 and STATE.PEACE or STATE.NONE
+end
+
+-- Applies the display options to a verdict: each look can be switched off.
+local function Filter(state, expires, duration, secretType, unverified)
+    local db = ns.db
+    if state == STATE.COMBAT then
+        if not db.combatIcon then return STATE.NONE end
+    elseif state == STATE.SAP_NO then
+        if not db.sapShowNo then return Peace() end
+    elseif unverified and not db.sapUnverified then
+        return Peace()
+    end
+    return state, expires, duration, secretType, unverified
+end
+
 local SIM_SAP_DURATION = 10 -- the simulated Sap timer loops on this many seconds
 
 -- What the simulation panel asks for, shown on the current target only.
@@ -173,11 +274,12 @@ local function SimulatedState()
         local start = math.floor(GetTime() / SIM_SAP_DURATION) * SIM_SAP_DURATION
         return STATE.SAP_READY, start + SIM_SAP_DURATION, SIM_SAP_DURATION
     end
-    return ns.db.outOfCombatIcon > 0 and STATE.PEACE or STATE.NONE
+    if sim.sap == 4 then return STATE.SAP_READY, nil, nil, nil, true end
+    return Peace()
 end
 
--- Returns the state, plus the expiration time and duration of our Sap on the unit if any.
-function Rules:GetState(unit, onNamePlate)
+-- The verdict before the display options.
+local function RawState(self, unit, onNamePlate)
     if ns.sim.enabled and UnitExists(unit) and IsSameUnit(unit, "target") then
         return SimulatedState()
     end
@@ -195,13 +297,22 @@ function Rules:GetState(unit, onNamePlate)
         if expires then
             return CanSapNow(unit) and STATE.SAP_READY or STATE.SAP_FAR, expires, duration
         end
-        local sappable = CanBeSapped(unit)
+        local sappable, secretType, unverified = CanBeSapped(unit)
         if sappable == false then return STATE.SAP_NO end
         if sappable then
-            return CanSapNow(unit) and STATE.SAP_READY or STATE.SAP_FAR
+            return CanSapNow(unit) and STATE.SAP_READY or STATE.SAP_FAR, nil, nil,
+                secretType, unverified
         end
-        -- Unknown (secret): fall back to plain combat display.
+        -- The creature type itself is unknown: fall back to the plain combat display.
     end
 
-    return ns.db.outOfCombatIcon > 0 and STATE.PEACE or STATE.NONE
+    return Peace()
+end
+
+-- Returns the state, then, for the Sap looks:
+--  the expiration time and the duration of our Sap on the unit, if any;
+--  the secret creature type id when the client hides the type (see CanBeSapped);
+--  true when the unit's buffs are hidden, so immunities could not be checked.
+function Rules:GetState(unit, onNamePlate)
+    return Filter(RawState(self, unit, onNamePlate))
 end
